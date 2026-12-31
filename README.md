@@ -6,6 +6,11 @@ This repository is generated from the private Scrollcast source with `npm run
 site`. The page has a Three.js screening entrance, a real signed Big Buck Bunny
 stream, byte verification before decoding, and a local sealed-file demo.
 
+## Tests
+
+`node --test tests/*.test.mjs` runs the shipped files unchanged. The page tests
+need happy-dom (`HAPPY_DOM=/path/to/happy-dom`) and are skipped without it.
+
 ## Pro studio preview
 
 Scenes, picture stems and audio stems reference preserved originals. Every edit

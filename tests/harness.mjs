@@ -82,6 +82,8 @@ export function page({ scripts, durations = {}, storage, indexedDB, fetchImpl, M
     localStorage: storage ?? win.localStorage, indexedDB, MediaSource, ManagedMediaSource: undefined, IntersectionObserver: undefined,
     fetch: fetchImpl, // Short waits run fast; nothing a page leaves running holds the test open.
     setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms ?? 0, ms >= 5000 ? ms : 4)).unref(), clearTimeout,
+    // The DOM's own reader does not accept Node's Blob.
+    FileReader: class { readAsDataURL(blob) { blob.arrayBuffer().then(b => { this.result = `data:${blob.type};base64,${Buffer.from(b).toString('base64')}`; this.onload(); }); } },
     navigator: { clipboard: { writeText: async t => { extra.copied = t; } } },
   };
   const scope = new Proxy(win, {

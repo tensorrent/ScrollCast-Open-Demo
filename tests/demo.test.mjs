@@ -40,3 +40,11 @@ test('Play begins the sample again after the screening was closed', { skip }, as
   assert.match(p.text('sc-badge'), /ready to screen/);
   p.click('sc-play'); await p.until(() => /publisher verified/.test(p.text('sc-badge')), 'restarted');
 });
+test('after a halt the film is unloaded, and Play starts a clean screening', { skip }, async () => {
+  const log = { appended: [] }, p = open({ fetchImpl: serve(), MediaSource: fakeMSE(log) });
+  await p.until(() => log.appended.length > 1, 'segments'); p.click('sc-tamper');
+  await p.until(() => p.$('sc-halt').classList.contains('is-shown'), 'halt');
+  assert.equal(p.$('sc-video').getAttribute('src'), null);
+  p.click('sc-play'); await p.until(() => /publisher verified/.test(p.text('sc-badge')), 'restarted');
+  assert.equal(p.$('sc-halt').classList.contains('is-shown'), false);
+});

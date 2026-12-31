@@ -241,6 +241,18 @@
     else { el.image.src = url; }
   }
 
+  // An SVG opened in its own tab is a document and can run script. Behind a
+  // data: URL it has no origin, so it cannot reach this page or its storage.
+  function pictureUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      if (blob.type !== "image/svg+xml") return resolve(trackUrl(URL.createObjectURL(blob)));
+      var reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(new Error("This picture could not be read.")); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
   // ── crypto ───────────────────────────────────────────────────────────────
   var _key = null, _keyHex = null;
   async function importKey(keyHex) {
@@ -406,6 +418,8 @@
     if (!SC.verifyManifestWith(header, kp.publicKey).valid) {
       throw new Error("The new manifest did not verify. Nothing was sealed.");
     }
+    var previewUrl = await pictureUrl(file);
+    if (myRun !== run) return;
 
     sealed = { header: header, blob: packContainer(header, payloads), keyHex: keyHex, payloads: payloads };
 
@@ -425,7 +439,7 @@
 
     // Show the original locally so there is something on screen while the
     // verification pass runs. The recipient's copy comes from the container.
-    showMedia(kind, trackUrl(URL.createObjectURL(file)), access.watermark);
+    showMedia(kind, previewUrl, access.watermark);
 
     // ── verify the sealed bytes back, exactly as a recipient would ──────────
     phase = "playing";
@@ -460,7 +474,11 @@
 
   function halt(i, failure, entryBytes) {
     phase = "halted";
-    try { el.video.pause(); } catch (e) {}
+    // Unload the film and its controls, so nothing plays under the stop screen.
+    if (shownKind !== "image") {
+      try { el.video.pause(); el.video.removeAttribute("src"); el.video.load(); } catch (e) {}
+      if (window.ScrollcastMedia) window.ScrollcastMedia.setWatermark("byo", sealed.header.access.watermark || null, "ended");
+    }
     paintCell(i, null, true);
     setBadge("playback stopped", "halt");
     el.haltSeg.textContent = "chunk " + String(i + 1).padStart(2, "0") + " — one byte changed out of " + fmt(entryBytes);
@@ -542,6 +560,11 @@
       // The type comes from the sender. Keep only media types, so the page never
       // holds a same-origin URL to a document someone else wrote.
       var mime = /^(image|video|audio)\/[\w.+-]+$/i.test(current.header.mime) ? current.header.mime : "application/octet-stream";
+      // SVG and other XML types are documents too: the picture is shown from a
+      // data: URL and the saved copy carries a type no browser opens as a page.
+      var picture = mime.toLowerCase() === "image/svg+xml" ? await pictureUrl(new Blob(plainParts, { type: mime })) : null;
+      if (myRun !== run) return;
+      if (/xml/i.test(mime)) mime = "application/octet-stream";
       var blob = new Blob(plainParts, { type: mime });
       var acc2 = current.header.access || {};
       if (acc2.segmentReceipt) {
@@ -566,7 +589,7 @@
       showAllowance(current.header);
       setBadge("opened · every byte verified", "ok");
       el.progress.textContent = "opened from a sealed container with the code";
-      showMedia(current.header.kind, url, acc2.watermark);
+      showMedia(current.header.kind, picture || url, acc2.watermark);
       if (el.openSave) {
         var downloadAllowed = acc2.role === "edit" && (!acc2.rights || acc2.rights.permissions.edit);
         el.openSave.hidden = !downloadAllowed;

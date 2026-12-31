@@ -122,7 +122,7 @@
   // ── the halt ─────────────────────────────────────────────────────────────
   function halt(segIndex, failure, segBytes) {
     phase = "halted";
-    try { el.video.pause(); } catch (e) {}
+    releaseMedia(); // nothing is left to play under the stop screen
     paintCell(segIndex, null, true);
     setBadge("playback stopped", "halt");
     el.haltSeg.textContent =
@@ -450,7 +450,7 @@
   // With nothing loaded there is nothing to resume, so Play begins the screening.
   var play = $("sc-play");
   if (play) play.addEventListener("click", function (event) {
-    if (phase !== "idle" && phase !== "error") return;
+    if (phase !== "idle" && phase !== "error" && phase !== "halted") return;
     event.stopImmediatePropagation();
     el.restart.click();
   }, true);

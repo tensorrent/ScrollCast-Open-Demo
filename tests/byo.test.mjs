@@ -181,3 +181,28 @@ test('an excerpt sealed from the studio gives the recipient no more than the opt
     assert.equal(p.$('byo-open-save').hidden, !download, role);
   }
 });
+test('an SVG never gets an address on this site, sealed or opened, and still saves intact', { skip }, async () => {
+  const p = open(), source = '<svg xmlns="http://www.w3.org/2000/svg"><script>window.x=1</script></svg>';
+  const documents = () => [...p.live.values()].filter(b => /xml|html/i.test(b.type));
+  p.click(chip(p, 'edit')); p.click(chip(p, 'forever'));
+  const s = await seal(p, new File([source], 'logo.svg', { type: 'image/svg+xml' }));
+  await p.until(() => p.$('byo-image').getAttribute('src'), 'preview');
+  assert.match(p.$('byo-image').getAttribute('src'), /^data:image\/svg\+xml;base64,/); assert.deepEqual(documents(), []);
+  await choose(p, s, s.code); assert.match(await go(p), /^opened/);
+  assert.match(p.$('byo-image').getAttribute('src'), /^data:image\/svg\+xml;base64,/); assert.deepEqual(documents(), []);
+  assert.equal(await p.live.get(p.$('byo-open-save').href).text(), source);
+  // Any other +xml type is a document as well.
+  const SC = loadVerifier(), { raw, n, json } = await header(s.blob), { signature, ...rest } = json; rest.mime = 'image/x+xml';
+  await choose(p, repack(SC.signManifest(rest, SC.generateKeypair().privateKey), raw.slice(12 + n)), s.code);
+  assert.match(await go(p), /^opened/); assert.deepEqual(documents(), []);
+});
+test('after a changed byte nothing is left to play under the stop screen', { skip }, async () => {
+  for (const marked of [false, true]) {
+    const p = open(); if (marked) p.change('byo-watermark-toggle', true);
+    await seal(p, new File([bytes(300000)], 'clip.mp4', { type: 'video/mp4' }));
+    await p.until(() => p.$('byo-video').getAttribute('src'), 'preview');
+    p.click('byo-tamper'); await p.until(() => p.$('byo-halt').classList.contains('is-shown'), 'halt');
+    assert.equal(p.$('byo-video').getAttribute('src'), null); assert.equal(p.$('byo-video').controls, false); assert.equal(p.$('byo-play').hidden, true);
+    assert.equal(p.$('byo-share').hidden, false);
+  }
+});

@@ -170,6 +170,9 @@
           // emits fMP4 with correct baseMediaDecodeTime, and this matches the
           // sequence the shipping player is device-verified against.
           sourceBuffer = currentSource.addSourceBuffer(mimeCodec);
+          // The fragmented init segment carries no length. Without one the film
+          // position stays disabled and reads 0:00 until the last segment.
+          try { currentSource.duration = segs.reduce(function (sum, s) { return sum + (s.durationSec || 0); }, 0); } catch (e) { /* position stays off */ }
           resolve();
         } catch (e) { reject(e); }
       }, { once: true });
@@ -401,6 +404,7 @@
       setNote("Every segment was re-addressed from the bytes that arrived and matched the signed manifest. Change one byte and the run ends instead of continuing.");
     } catch (e) {
       if (myRun !== run) return;
+      phase = "error";
       setBadge("demo error", "halt");
       setNote(String(e && e.message ? e.message : e));
     }
@@ -425,6 +429,7 @@
       start();
     } else if (event.detail.action === "stop") {
       ++run;
+      if (phase === "running") setBadge("ready to screen", null);
       phase = "idle";
       releaseMedia();
     }
@@ -441,6 +446,14 @@
       start(Math.min(2, Math.max(0, segs.length - 1)));
     }
   });
+
+  // With nothing loaded there is nothing to resume, so Play begins the screening.
+  var play = $("sc-play");
+  if (play) play.addEventListener("click", function (event) {
+    if (phase !== "idle" && phase !== "error") return;
+    event.stopImmediatePropagation();
+    el.restart.click();
+  }, true);
 
   el.restart.addEventListener("click", function () {
     setNote(DEFAULT_NOTE);

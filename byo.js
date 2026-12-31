@@ -84,6 +84,7 @@
   var cells = [], objectUrls = [];
   var recipient = null;
   var proMetadata = null;
+  var shownKind = null, previewProblem = "";
 
   // ── terms ────────────────────────────────────────────────────────────────
   //
@@ -122,7 +123,10 @@
       SC.validateRights(proMetadata.rights);
       access.rights = proMetadata.rights;
       access.segmentReceipt = proMetadata.receipt;
-      access.role = proMetadata.rights.permissions.edit ? "edit" : proMetadata.rights.permissions.share ? "share" : "play";
+      // The project permissions are a ceiling. They never widen the option chosen here.
+      var allowed = proMetadata.rights.permissions;
+      if (access.role === "edit" && !allowed.edit) access.role = allowed.share ? "share" : "play";
+      if (access.role === "share" && !allowed.share) access.role = "play";
     }
     return access;
   }
@@ -188,7 +192,18 @@
   }
 
   function setBadge(t, k) { el.badge.textContent = t; el.badge.className = "sc-badge" + (k ? " is-" + k : ""); }
-  function setNote(t) { if (el.note) el.note.textContent = t; }
+  var note = "";
+  function setNote(t) { note = t; if (el.note) el.note.textContent = previewProblem ? previewProblem + " " + t : t; }
+  // Say so when the browser has no decoder for the file (HEIC, HEVC, a damaged
+  // clip); a blank picture otherwise looks like a failed seal.
+  function previewFailed() {
+    if (previewProblem) return;
+    previewProblem = "This browser cannot show this file, so the picture stays blank. MP4 (H.264), JPEG and PNG work in most browsers.";
+    setNote(note);
+  }
+  el.video.addEventListener("error", function () { if (el.video.getAttribute("src")) previewFailed(); });
+  el.video.addEventListener("loadedmetadata", function () { if (shownKind === "video" && el.video.videoWidth === 0) previewFailed(); });
+  el.image.addEventListener("error", function () { if (el.image.getAttribute("src")) previewFailed(); });
   function paintStats() {
     el.statChunks.textContent = fmt(totals.chunks);
     el.statBlocks.textContent = fmt(totals.blocks);
@@ -218,6 +233,7 @@
   function showMedia(kind, url, watermark) {
     if (window.ScrollcastMedia) window.ScrollcastMedia.setWatermark("byo", watermark || null, kind);
     else if (watermark) throw new Error("The viewer-ID player is unavailable. Nothing was displayed.");
+    shownKind = kind;
     el.video.hidden = kind === "image";
     el.image.hidden = kind !== "image";
     if (el.audioArt) el.audioArt.hidden = kind !== "audio";
@@ -259,7 +275,9 @@
     var headerLen = new DataView(head.buffer, head.byteOffset).getUint32(8, false);
     if (!headerLen || headerLen > MAX_HEADER_BYTES || 12 + headerLen >= f.size) throw new Error("This container has an invalid header or is incomplete.");
     var headerBytes = await f.slice(12, 12 + headerLen).arrayBuffer();
-    var header = JSON.parse(new TextDecoder().decode(headerBytes));
+    var header;
+    try { header = JSON.parse(new TextDecoder().decode(headerBytes)); }
+    catch (e) { throw new Error("This container has a damaged header. Ask for a fresh copy."); }
     if (!header || header.format !== "scrollcast-sealed" || header.version !== 1 || !["image", "video", "audio"].includes(header.kind)) throw new Error("Unsupported sealed-file format.");
     if (typeof header.title !== "string" || typeof header.mime !== "string" || !Array.isArray(header.segments) || !header.segments.length || header.segments.length > 128) throw new Error("Invalid sealed-file manifest.");
     var encryption = header.encryption || {};
@@ -283,7 +301,10 @@
     return { header, base: 12 + headerLen };
   }
 
+  var focusBeforeBusy = null;
   function setBusy(busy) {
+    // Disabling a focused control drops keyboard focus; hand it back afterwards.
+    if (busy && el.panel.contains(document.activeElement)) focusBeforeBusy = document.activeElement;
     el.input.disabled = busy; el.openInput.disabled = busy; el.openGo.disabled = busy;
     if (el.playCount) el.playCount.disabled = busy;
     if (el.watermarkToggle) el.watermarkToggle.disabled = busy;
@@ -292,10 +313,16 @@
       if (group) group.querySelectorAll(".byo-chip").forEach(function (chip) { chip.disabled = busy; });
     });
     el.panel.setAttribute("aria-busy", String(busy));
+    if (!busy && focusBeforeBusy) {
+      var active = document.activeElement;
+      if ((!active || active === document.body) && !focusBeforeBusy.disabled) focusBeforeBusy.focus({ preventScroll: true });
+      focusBeforeBusy = null;
+    }
   }
 
   function clearPreview() {
     recipient = null;
+    previewProblem = ""; shownKind = null;
     if (el.allowance) el.allowance.hidden = true;
     if (el.ended) el.ended.hidden = true;
     if (el.audioArt) el.audioArt.hidden = true;
@@ -512,7 +539,10 @@
         await sleep(0);
       }
       if (myRun !== run) return;
-      var blob = new Blob(plainParts, { type: current.header.mime || "application/octet-stream" });
+      // The type comes from the sender. Keep only media types, so the page never
+      // holds a same-origin URL to a document someone else wrote.
+      var mime = /^(image|video|audio)\/[\w.+-]+$/i.test(current.header.mime) ? current.header.mime : "application/octet-stream";
+      var blob = new Blob(plainParts, { type: mime });
       var acc2 = current.header.access || {};
       if (acc2.segmentReceipt) {
         var receipt = acc2.segmentReceipt, revision = receipt.revision;
@@ -538,7 +568,7 @@
       el.progress.textContent = "opened from a sealed container with the code";
       showMedia(current.header.kind, url, acc2.watermark);
       if (el.openSave) {
-        var downloadAllowed = acc2.rights ? acc2.rights.permissions.edit : acc2.role === "edit";
+        var downloadAllowed = acc2.role === "edit" && (!acc2.rights || acc2.rights.permissions.edit);
         el.openSave.hidden = !downloadAllowed;
         if (downloadAllowed) { el.openSave.href = url; el.openSave.download = current.header.title; }
       }
@@ -553,6 +583,8 @@
   }
 
   // ── controls ─────────────────────────────────────────────────────────────
+  // The second click of a double click must not spend a second play.
+  function openOnce(e) { if (!(e.detail > 1)) openSealed(); }
   function showAllowance(header) {
     if (!el.allowance) return;
     var rule = (header.access || {}).rule || { kind: "forever" };
@@ -574,27 +606,33 @@
     if (window.ScrollcastMedia) window.ScrollcastMedia.setWatermark("byo", (recipient.header.access || {}).watermark || null, "ended");
     showAllowance(recipient.header);
   });
-  if (el.replay) el.replay.addEventListener("click", function () { openSealed(); });
+  if (el.replay) el.replay.addEventListener("click", openOnce);
   function choose(f, metadata) {
     if (!f) return;
     if (phase === "sealing" || phase === "opening" || phase === "selecting") return;
     proMetadata = metadata || null;
     if (!f.size || f.size > MAX_BYTES || !kindOf(f)) {
       run++; phase = "idle"; file = null; incoming = null; clearPreview();
-
+      el.name.textContent = f.name; el.progress.textContent = "";
+      totals = { chunks: 0, blocks: 0, bytes: 0 }; paintStats(); buildStrip(0);
       el.stage.hidden = false;
-      setBadge(f.size > MAX_BYTES ? "file too large" : "unsupported file", "halt");
-      setNote(f.size > MAX_BYTES ? "Choose a complete clip or photo up to 24 MiB. Nothing was sealed or truncated." : "Choose a non-empty video or photo your browser can play.");
+      setBadge(f.size > MAX_BYTES ? "file too large" : !f.size ? "file is empty" : "unsupported file", "halt");
+      setNote(f.size > MAX_BYTES ? "Choose a complete clip or photo up to 24 MiB. Nothing was sealed or truncated." : "Choose a non-empty video, audio file or photo your browser can play.");
       return;
     }
-    el.tamper.textContent = "Change one byte";
     launchSeal(f);
   }
 
   function launchSeal(f, tamperIndex) {
     var expected = run + 1;
+    el.tamper.textContent = "Change one byte";
     seal(f, tamperIndex).catch(function (error) {
       if (run !== expected) return;
+      // Keep the file so correcting the terms seals it, show the reason, and
+      // withdraw a code and download that carry the previous terms.
+      file = f; incoming = null; clearPreview();
+      el.stage.hidden = false; el.name.textContent = f.name; el.progress.textContent = "";
+      totals = { chunks: 0, blocks: 0, bytes: 0 }; paintStats(); buildStrip(0);
       phase = "idle"; setBusy(false); el.tamper.disabled = true;
       setBadge("could not seal file", "halt");
       setNote(error.message || "Sealing failed. Try a smaller clip or another browser.");
@@ -640,7 +678,9 @@
     });
   });
 
-  el.input.addEventListener("change", function (e) { choose(e.target.files && e.target.files[0]); });
+  // Clearing the input lets the same file be chosen again.
+  function picked(e) { var f = e.target.files && e.target.files[0]; e.target.value = ""; return f; }
+  el.input.addEventListener("change", function (e) { choose(picked(e)); });
   document.addEventListener("scrollcast:seal-excerpt", async function (e) {
     try {
       if (phase === "sealing" || phase === "opening" || phase === "selecting") throw new Error("Finish the current file operation before sealing an excerpt.");
@@ -652,7 +692,7 @@
       choose(detail.file, { rights: detail.rights, receipt: receipt });
     } catch (error) { el.stage.hidden = false; setBadge("could not seal excerpt", "halt"); setNote(error.message); }
   });
-  el.openInput.addEventListener("change", function (e) { chooseSealed(e.target.files && e.target.files[0]); });
+  el.openInput.addEventListener("change", function (e) { chooseSealed(picked(e)); });
 
   [[el.drop, choose], [el.openDrop, chooseSealed]].forEach(function (pair) {
     var zone = pair[0], handler = pair[1];
@@ -668,8 +708,8 @@
     });
   });
 
-  el.openGo.addEventListener("click", function () { openSealed(); });
-  el.openCode.addEventListener("keydown", function (e) { if (e.key === "Enter") openSealed(); });
+  el.openGo.addEventListener("click", openOnce);
+  el.openCode.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.repeat) openSealed(); });
 
   el.copy.addEventListener("click", async function () {
     el.code.select();
@@ -686,7 +726,6 @@
       el.tamper.disabled = true;
       setNote("Armed. One byte of the next chunk will be changed before it is verified.");
     } else if (file) {
-      el.tamper.textContent = "Change one byte";
       launchSeal(file, 2);
     }
   });

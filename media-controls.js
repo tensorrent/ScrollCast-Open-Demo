@@ -75,12 +75,12 @@
   const toggle = $('sc-watermark-toggle'), identity = $('sc-viewer-id');
   function sample() {
     const id = identity.value.trim();
+    identity.disabled = !toggle.checked;
     if (toggle.checked && !/^[A-Za-z0-9][A-Za-z0-9._@+\-]{0,63}$/.test(id)) {
       identity.setCustomValidity('Use 1–64 letters, numbers, dots, @, +, hyphens or underscores.');
       identity.reportValidity(); return;
     }
     identity.setCustomValidity('');
-    identity.disabled = !toggle.checked;
     window.ScrollcastMedia.setWatermark('sc', toggle.checked ? { mode: 'visible', viewerId: id } : null);
     document.dispatchEvent(new CustomEvent('scrollcast:screening-options'));
   }

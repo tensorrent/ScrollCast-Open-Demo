@@ -144,6 +144,7 @@
   // Give people exploring verification or seeking the film control of pacing.
   $('sc-tamper').addEventListener('click', keepWatching);
   $('sc-restart').addEventListener('click', keepWatching);
+  $('sc-viewer-id').addEventListener('input', () => { if (state === 'watching') keepWatching(); });
   document.addEventListener('scrollcast:screening-options', () => { if (state === 'watching') keepWatching(); });
   video.addEventListener('seeking', () => { if (state === 'watching') keepWatching(); });
   function followPlayback() {
